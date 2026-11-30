@@ -1,0 +1,7 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "Work Tracker", "type": "node", "request": "launch", "program": "${workspaceFolder}/server.js", "console": "integratedTerminal" },
+    { "name": "Work Tracker (demo users)", "type": "node", "request": "launch", "program": "${workspaceFolder}/server.js", "args": ["--demo"], "console": "integratedTerminal" }
+  ]
+}

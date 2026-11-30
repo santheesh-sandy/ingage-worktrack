@@ -1,0 +1,7 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "Start Work Tracker", "type": "npm", "script": "start", "problemMatcher": [], "isBackground": true },
+    { "label": "Start with demo users", "type": "npm", "script": "demo", "problemMatcher": [] }
+  ]
+}
