@@ -27,8 +27,14 @@ Users created automatically on first run (everyone is asked to change the defaul
 | CEO | ceo | ceo123 |
 | HR | hr | hr123 |
 | Team members: abinesh, madhan, silambarasan, deepika, dhivya, divya, gunaseelan, pooja, rajashree, santheesh, pavithra | same as name | emp123 |
+| Bhargavi (Team Lead) | bhargavi | lead123 |
+| Selvakumar (Team Lead) | selvakumar | lead123 |
+| Pradeepa, Pooja V (Bhargavi's team) | pradeepa, poojav | emp123 |
+| Visnupriya (Selvakumar's team) | visnupriya | emp123 |
 
-Reporting line: Admin → Babu → Jeyaram → Abishek → team members. CEO and HR report to Admin.
+Reporting line: Admin → Babu → Jeyaram → team leads (Abishek, Bhargavi, Selvakumar) → their team members. CEO and HR report to Admin.
+Everyone sees a reminder to change their default password; do it in *My Profile → Update profile* (current password + new password, at least 6 characters).
+Bhargavi, Pradeepa, Pooja V, Selvakumar and Visnupriya are also added to an existing `data` folder the next time the server starts (only if that username is not there yet).
 To start again from scratch, stop the server and delete the `data` folder.
 
 To try it with sample users: `node server.js --demo`
