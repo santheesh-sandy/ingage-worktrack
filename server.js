@@ -1,13 +1,11 @@
 'use strict';
-/* Work Tracker backend — Node 18+.  Run: node server.js  (no packages needed; data is saved in ./data)
-   On Vercel (or anywhere files are not kept) set DATABASE_URL to a Postgres database and run "npm install" so the "pg" package is there. */
+/* Work Tracker backend — no dependencies, Node 18+.  Run: node server.js  */
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 
 const PORT = +process.env.PORT || 3000, HOST = process.env.HOST || '0.0.0.0';
 const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA, 'db.json'), HTML = path.join(__dirname, 'index.html');
-const PG_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL || '', PGM = !!PG_URL, NODB = !!process.env.VERCEL && !PGM; /* NODB: on Vercel but no database connected yet */ /* Postgres mode: data lives in the database, not in data/db.json */
-const MAX_BODY = 30 * 1024 * 1024, SECURE = process.env.COOKIE_SECURE === '1' || !!process.env.VERCEL;
+const MAX_BODY = 30 * 1024 * 1024, SECURE = process.env.COOKIE_SECURE === '1';
 const DEMO = process.argv.includes('--demo') || process.env.DEMO === '1';
 const MEET_URL = (process.env.MEET_URL || 'https://meet.jit.si/').replace(/\/?$/, '/'); /* base address for the video rooms created for calls and meetings */
 const RING_MS = +process.env.CALL_RING_MS || 60000;
@@ -43,7 +41,7 @@ const HOLIDAYS = [
   ['2025-08-27', 'Ganesh Chaturthi', 'Festival', 1], ['2025-10-01', 'Ayudha Pooja', 'Festival', 1]
 ].map((h, i) => ({ id: i + 1, d: h[0], n: h[1], t: h[2], r: h[3] }));
 
-if (!PGM && !NODB) fs.mkdirSync(DATA, { recursive: true });
+fs.mkdirSync(DATA, { recursive: true });
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const clone = o => JSON.parse(JSON.stringify(o));
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -117,97 +115,21 @@ function ensureTeam2() {
   if (n) { DB.v = (DB.v || 0) + 1; save(true); console.log('  Added ' + n + ' team member(s): Bhargavi, Pradeepa, Pooja V, Selvakumar, Visnupriya'); }
 }
 function setPw(id, pw, def) { const salt = crypto.randomBytes(16).toString('hex'); DB.auth[id] = { salt, hash: mkHash(pw, salt), def: !!def }; }
-function normalize() { DB.sessions = DB.sessions || {}; DB.auth = DB.auth || {}; if (!Array.isArray(DB.state.H)) { DB.state.H = clone(HOLIDAYS); DB.v = (DB.v || 0) + 1; } if (!Array.isArray(DB.state.CO)) DB.state.CO = []; if (!Array.isArray(DB.state.M)) DB.state.M = []; if (!Array.isArray(DB.state.K)) DB.state.K = []; DB.pres = DB.pres || {}; const ty = DB.state.pol && DB.state.pol.types; if (Array.isArray(ty) && !ty.some(t => t.co || t.n === 'Compensatory Off')) { const i = ty.findIndex(t => t.n === 'Loss of Pay'); ty.splice(i < 0 ? ty.length : i, 0, { n: 'Compensatory Off', q: 0, co: 1, d: 'Earned by working on a holiday or Sunday. Claim it in Leave, then take it as a day off within 90 days.' }); DB.v = (DB.v || 0) + 1; } }
 function load() {
-  try { DB = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); normalize(); }
+  try { DB = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); DB.sessions = DB.sessions || {}; DB.auth = DB.auth || {}; DB.photos = DB.photos || {}; if (!Array.isArray(DB.state.H)) { DB.state.H = clone(HOLIDAYS); DB.v = (DB.v || 0) + 1; } if (!Array.isArray(DB.state.CO)) DB.state.CO = []; if (!Array.isArray(DB.state.M)) DB.state.M = []; if (!Array.isArray(DB.state.K)) DB.state.K = []; DB.pres = DB.pres || {}; const ty = DB.state.pol && DB.state.pol.types; if (Array.isArray(ty) && !ty.some(t => t.co || t.n === 'Compensatory Off')) { const i = ty.findIndex(t => t.n === 'Loss of Pay'); ty.splice(i < 0 ? ty.length : i, 0, { n: 'Compensatory Off', q: 0, co: 1, d: 'Earned by working on a holiday or Sunday. Claim it in Leave, then take it as a day off within 90 days.' }); DB.v = (DB.v || 0) + 1; } }
   catch (e) { if (fs.existsSync(DB_FILE)) { fs.copyFileSync(DB_FILE, DB_FILE + '.corrupt-' + Date.now()); console.error('db.json unreadable — backed up and starting fresh'); } seed(); }
 }
-let st = 0, dirty = false;
+let st = 0;
 function save(now) {
-  dirty = true; if (PGM) return; /* Postgres mode: written at the end of the request */
   if (!bt) bt = setTimeout(() => { bt = 0; bcast('v', DB.v); }, 40);
   const w = () => { st = 0; const t = DB_FILE + '.tmp'; fs.writeFileSync(t, JSON.stringify(DB)); fs.renameSync(t, DB_FILE); };
   if (now) { clearTimeout(st); return w(); }
   if (!st) st = setTimeout(w, 250);
 }
-function prepare() { DB.pres = DB.pres || {}; if (!DEMO && !DB.seeded && DB.state.E.length <= 1) seedTeam(); if (!DEMO) ensureTeam2(); }
-if (!PGM && !NODB) { load(); prepare(); }
-
-/* ---------- files & profile photos: kept apart from the main data so every update stays small ---------- */
-const BLOBS = path.join(DATA, 'blobs'), gone = [];
-const bfile = (kind, key) => path.join(BLOBS, kind + '-' + String(key).replace(/[^a-zA-Z0-9_-]/g, ''));
-const dataUrl = d => /^data:([^;,]+)(?:;[^,]*)?;base64,([\s\S]*)$/.exec(d || '');
-async function blobGet(kind, key) {
-  if (PGM) { const r = await pgq('select ty, data from wt_blobs where kind = $1 and k = $2', [kind, String(key)]); return r.rows[0] ? { ty: r.rows[0].ty, b: r.rows[0].data } : null; }
-  try { const f = bfile(kind, key); return { ty: fs.readFileSync(f + '.type', 'utf8'), b: fs.readFileSync(f) }; } catch (e) { return null; }
-}
-async function blobPut(kind, key, ty, b) {
-  if (PGM) return pgq('insert into wt_blobs (kind, k, ty, data) values ($1, $2, $3, $4) on conflict (kind, k) do update set ty = excluded.ty, data = excluded.data', [kind, String(key), ty, b]);
-  fs.mkdirSync(BLOBS, { recursive: true }); const f = bfile(kind, key); fs.writeFileSync(f, b); fs.writeFileSync(f + '.type', ty);
-}
-async function blobDel(kind, key) {
-  if (PGM) return pgq('delete from wt_blobs where kind = $1 and k = $2', [kind, String(key)]);
-  const f = bfile(kind, key); try { fs.unlinkSync(f); } catch (e) {} try { fs.unlinkSync(f + '.type'); } catch (e) {}
-}
-/* attached files arrive inside the data (as data: addresses); move them to the file store and point to /api/file/<key> instead */
-async function extFiles() {
-  const todo = []; (function walk(o) { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) return o.forEach(walk);
-    if (typeof o.d === 'string' && typeof o.n === 'string' && o.d.startsWith('data:')) todo.push(o); else Object.keys(o).forEach(k => walk(o[k])); })(DB.state);
-  for (const f of todo) { const m = dataUrl(f.d); if (m) { const key = sha(f.d).slice(0, 40); await blobPut('file', key, m[1], Buffer.from(m[2], 'base64')); f.u = '/api/file/' + key; } delete f.d; }
-  if (todo.length) save(); return todo.length;
-}
-/* older data kept photos and files inside db.json */
-async function migrate() {
-  if (DB.photos) { for (const id of Object.keys(DB.photos)) { const m = dataUrl(DB.photos[id]); if (m) await blobPut('photo', id, m[1], Buffer.from(m[2], 'base64')); } delete DB.photos; save(); }
-  const n = await extFiles(); if (n && !PGM) console.log('  Moved ' + n + ' attached file(s) out of db.json into ' + BLOBS);
-}
-
-/* ---------- Postgres mode: one row holds the data; a request that changes things locks it, so two saves never overwrite each other ---------- */
-let pool = null, pgc = null, rev = -1, seenRow = {}, pq = Promise.resolve();
-function pgq(sql, args) { return (pgc || pool).query(sql, args); }
-const DDL = `create table if not exists wt_store (k text primary key, rev bigint not null, data jsonb not null, at timestamptz not null default now());
-create table if not exists wt_blobs (kind text not null, k text not null, ty text not null, data bytea not null, primary key (kind, k));
-create table if not exists wt_seen (id int primary key, t bigint not null default 0, away boolean not null default false);
-alter table wt_store enable row level security; alter table wt_blobs enable row level security; alter table wt_seen enable row level security;`;
-async function pgInit() {
-  if (pool) return;
-  const { Pool } = require('pg'), url = PG_URL.replace(/([?&])sslmode=[^&]*&?/, '$1').replace(/[?&]$/, ''), local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
-  const p = new Pool({ connectionString: url, max: 3, idleTimeoutMillis: 10000, ssl: local ? false : { rejectUnauthorized: false } });
-  try { await p.query(DDL); } catch (e) { await new Promise(r => setTimeout(r, 300)); await p.query(DDL); } /* two cold starts at once can clash on "create table" */
-  if (!(await p.query("select 1 from wt_store where k = 'db'")).rows.length) {
-    seed(); prepare(); await p.query("insert into wt_store (k, rev, data) values ('db', 1, $1) on conflict (k) do nothing", [JSON.stringify(DB)]);
-    console.log('  New database: first login admin / admin123');
-  }
-  pool = p;
-}
-function capture() {
-  let code = 200, fin; const hdr = {}, chunks = [], done = new Promise(r => { fin = r; });
-  const res = { headersSent: false, writeHead(c, h) { code = c; Object.assign(hdr, h || {}); return res; }, setHeader(k, v) { hdr[k] = v; }, write(b) { chunks.push(Buffer.from(b)); return true; }, end(b) { if (b) chunks.push(Buffer.from(b)); fin(); }, on() {} };
-  return { res, done, flush(real) { real.writeHead(code, hdr); real.end(Buffer.concat(chunks)); } };
-}
-function pgHandler(req, res) { const run = pq.then(() => pgReq(req, res)); pq = run.catch(() => {}); return run; } /* one request at a time per server copy */
-async function pgReq(req, res) {
-  try { await pgInit(); } catch (e) { console.error('database', e.message); return send(res, 503, { error: 'The database is not reachable right now. Please try again in a minute.' }); }
-  const write = req.method === 'POST', out = capture(), c = await pool.connect(); let ok = false; pgc = c;
-  try {
-    await c.query('begin');
-    const r = await c.query("select rev, case when rev <> $1 then data end as data from wt_store where k = 'db'" + (write ? ' for update' : ''), [rev]);
-    dirty = false; rev = +r.rows[0].rev;
-    if (r.rows[0].data) { DB = r.rows[0].data; normalize(); await migrate(); } /* migrate: data copied in from an older db.json */
-    Object.keys(seen).forEach(k => delete seen[k]); Object.keys(autoAway).forEach(k => delete autoAway[k]); seenRow = {};
-    (await c.query('select id, t, away from wt_seen')).rows.forEach(x => { seen[x.id] = +x.t; if (x.away) autoAway[x.id] = 1; seenRow[x.id] = { t: +x.t, a: x.away }; });
-    await handle(req, out.res);
-    await Promise.race([out.done, new Promise(r => setTimeout(r, 15000))]);
-    if (dirty) {
-      const u = await c.query("update wt_store set data = $1, rev = rev + 1, at = now() where k = 'db' and rev = $2 returning rev", [JSON.stringify(DB), rev]);
-      rev = u.rows.length ? +u.rows[0].rev : -1; /* -1: a read that tidied up lost to a save made meanwhile; the save wins and we reload next time */
-    }
-    for (const id of Object.keys(seen)) { const o = seenRow[id], a = !!autoAway[id]; if (!o || seen[id] - o.t > Math.min(10000, PRES_TTL / 3) || o.a !== a) await c.query('insert into wt_seen (id, t, away) values ($1, $2, $3) on conflict (id) do update set t = greatest(wt_seen.t, excluded.t), away = excluded.away', [+id, seen[id], a]); }
-    await c.query('commit'); ok = true;
-  } catch (e) { try { await c.query('rollback'); } catch (_) {} rev = -1; console.error(e); }
-  finally { pgc = null; c.release(); }
-  if (ok) out.flush(res); else send(res, 500, { error: 'Could not save. Please try again.' });
-}
+load();
+DB.photos = DB.photos || {}; /* profile photos, served from /api/photo/<id> */
+if (!DEMO && !DB.seeded && DB.state.E.length <= 1) seedTeam();
+if (!DEMO) ensureTeam2();
 
 /* ---------- helpers ---------- */
 const S = () => DB.state;
@@ -292,7 +214,7 @@ function applyPatch(u, P) {
       if (self) { inc.role = ex.role; inc.status = ex.status; }
       if (!eq(ex, inc)) { Object.keys(ex).forEach(k => delete ex[k]); Object.assign(ex, inc); ch = true; }
     });
-    del.forEach(k => { if (!isAdmin || +k === 1 || +k === u.id) return deny("That person can't be removed."); drop(s.E, 'id', k); delete DB.auth[k]; gone.push(k); });
+    del.forEach(k => { if (!isAdmin || +k === 1 || +k === u.id) return deny("That person can't be removed."); drop(s.E, 'id', k); delete DB.auth[k]; delete DB.photos[k]; });
   }
   /* tasks */
   { const { up, del } = list('T', 'id');
@@ -524,16 +446,13 @@ function applyPatch(u, P) {
 
 /* ---------- http ---------- */
 const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' };
-const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: data:; frame-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: data:; frame-src blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
 function send(res, code, obj, extra) { const b = JSON.stringify(obj); res.writeHead(code, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, SEC, extra)); res.end(b); }
-function body(req) {
-  if (process.env.VERCEL) { let b; try { b = req.body; } catch (e) { return Promise.reject({ code: 400, msg: 'Bad request.' }); }
-    if (b !== undefined) { try { return Promise.resolve(Buffer.isBuffer(b) ? JSON.parse(b.toString() || '{}') : typeof b === 'string' ? JSON.parse(b || '{}') : (b || {})); } catch (e) { return Promise.reject({ code: 400, msg: 'Bad request.' }); } } }
-  return new Promise((ok, no) => { let n = 0; const c = []; req.on('data', d => { n += d.length; if (n > MAX_BODY) { no({ code: 413, msg: 'That is too large to save. Try smaller files.' }); req.destroy(); } else c.push(d); });
+function body(req) { return new Promise((ok, no) => { let n = 0; const c = []; req.on('data', d => { n += d.length; if (n > MAX_BODY) { no({ code: 413, msg: 'That is too large to save. Try smaller files.' }); req.destroy(); } else c.push(d); });
   req.on('end', () => { try { ok(JSON.parse(Buffer.concat(c).toString() || '{}')); } catch (e) { no({ code: 400, msg: 'Bad request.' }); } }); req.on('error', () => no({ code: 400, msg: 'Bad request.' })); }); }
 const cookie = (v, remember) => 'sid=' + v + '; HttpOnly; SameSite=Lax; Path=/' + (SECURE ? '; Secure' : '') + (v ? (remember ? '; Max-Age=' + 30 * 86400 : '') : '; Max-Age=0');
 
-async function handle(req, res) {
+const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
@@ -562,7 +481,6 @@ async function handle(req, res) {
     if (p === '/api/me' && req.method === 'GET') return send(res, 200, u ? { id: u.id, name: u.name, role: u.role, def: !!(DB.auth[u.id] || {}).def, mb: MEET_URL } : {});
     if (!u) return send(res, 401, { error: 'Please sign in again.' });
     if (p === '/api/stream' && req.method === 'GET') {
-      if (PGM) { res.writeHead(204, SEC); return res.end(); } /* no long-lived connections here: the page falls back to checking every few seconds */
       res.writeHead(200, Object.assign({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' }, SEC));
       res.write('retry: 3000\n\n'); const c = { res, id: u.id }; streams.add(c); pushPres();
       const mine = [...streams].filter(x => x.id === u.id); if (mine.length > 8) { try { mine[0].res.end(); } catch (e) {} streams.delete(mine[0]); }
@@ -571,27 +489,19 @@ async function handle(req, res) {
     if (p === '/api/sounds' && req.method === 'GET') return send(res, 200, soundFiles());
     const pm = /^\/api\/photo\/(\d+)$/.exec(p);
     if (pm && req.method === 'GET') { /* profile photo; the ?v= version in the address changes whenever the photo does, so it can be cached */
-      const ph = await blobGet('photo', pm[1]); if (!ph || !/^image\/(jpeg|png|webp)$/.test(ph.ty)) return send(res, 404, { error: 'No photo.' });
-      const b = ph.b; res.writeHead(200, Object.assign({ 'Content-Type': ph.ty, 'Content-Length': b.length, 'Cache-Control': 'private, max-age=31536000, immutable' }, SEC)); return res.end(b);
+      const d = DB.photos[pm[1]], m = d && /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(d); if (!m) return send(res, 404, { error: 'No photo.' });
+      const b = Buffer.from(m[2], 'base64'); res.writeHead(200, Object.assign({ 'Content-Type': m[1], 'Content-Length': b.length, 'Cache-Control': 'private, max-age=31536000, immutable' }, SEC)); return res.end(b);
     }
     if (p === '/api/photo' && req.method === 'POST') { /* set or remove a profile photo: your own, or (Admin / HR) someone you manage */
       const b = (await body(req)) || {}, id = +b.id || u.id, e = emp(id); if (!e) return send(res, 404, { error: 'Person not found.' });
       if (id !== u.id && u.role !== 'Admin' && !(u.role === 'HR' && HR_ROLES.includes(e.role))) return send(res, 403, { error: "You can't change this person's photo." });
-      if (b.data == null || b.data === '') { await blobDel('photo', id); delete e.pv; }
+      if (b.data == null || b.data === '') { delete DB.photos[id]; delete e.pv; }
       else {
         const d = String(b.data); if (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(d)) return send(res, 400, { error: 'Please choose a JPG, PNG or WebP picture.' });
         if (d.length > PHOTO_MAX * 4 / 3 + 40) return send(res, 413, { error: 'That photo is too large.' });
-        const m = dataUrl(d); await blobPut('photo', id, m[1], Buffer.from(m[2], 'base64')); e.pv = Date.now();
+        DB.photos[id] = d; e.pv = Date.now();
       }
       DB.v++; save(true); return send(res, 200, { ok: true, pv: e.pv || 0, state: view(u), v: DB.v });
-    }
-    const fm = /^\/api\/file\/([a-f0-9]{40})$/.exec(p);
-    if (fm && req.method === 'GET') { /* attached file; the address is a fingerprint of the content, so it never changes and cannot be guessed */
-      const f = await blobGet('file', fm[1]); if (!f) return send(res, 404, { error: 'File not found.' });
-      const safe = /^(image\/(png|jpeg|gif|webp)|application\/pdf|video\/[\w.+-]+|audio\/[\w.+-]+|text\/plain)$/.test(f.ty);
-      res.writeHead(200, Object.assign({}, SEC, { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Type': safe ? f.ty : 'application/octet-stream', 'Content-Length': f.b.length, 'Cache-Control': 'private, max-age=31536000, immutable', 'Content-Disposition': safe ? 'inline' : 'attachment' },
-        f.ty === 'application/pdf' ? {} : { 'Content-Security-Policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox" }));
-      return res.end(f.b);
     }
     sweepCalls();
     if (p === '/api/presence' && req.method === 'POST') {
@@ -603,7 +513,6 @@ async function handle(req, res) {
     if (p === '/api/state' && req.method === 'GET') { const v = url.searchParams.get('v'); if (v !== null && +v === DB.v) return send(res, 200, { same: true, t: Date.now(), pr: presenceMap(), ps: DB.pres[u.id] || 'available' }); return send(res, 200, { state: view(u), v: DB.v, t: Date.now(), pr: presenceMap(), ps: DB.pres[u.id] || 'available' }); }
     if (p === '/api/sync' && req.method === 'POST') {
       const b = await body(req); const msgs = b && b.patch && typeof b.patch === 'object' ? applyPatch(u, b.patch) : [];
-      await extFiles(); for (const k of gone.splice(0)) await blobDel('photo', k);
       return send(res, 200, { state: view(u), v: DB.v, msgs, t: Date.now(), pr: presenceMap(), ps: DB.pres[u.id] || 'available' });
     }
     send(res, 404, { error: 'Not found.' });
@@ -611,29 +520,22 @@ async function handle(req, res) {
     if (e && e.code) return send(res, e.code, { error: e.msg });
     console.error(e); try { send(res, 500, { error: 'Something went wrong on the server.' }); } catch (_) {}
   }
-}
-module.exports = PGM ? pgHandler : NODB ? (req, res) => send(res, 503, { error: 'The database is not connected yet. In Vercel, add a Postgres database and set DATABASE_URL (see README).' }) : handle;
-module.exports.DDL = DDL; /* used by scripts/import-to-postgres.js */
-if (require.main === module) {
-const server = http.createServer(PGM ? pgHandler : handle);
-const bye = () => { try { if (!PGM) save(true); } catch (e) {} process.exit(0); };
+});
+const bye = () => { try { save(true); } catch (e) {} process.exit(0); };
 process.on('SIGINT', bye); process.on('SIGTERM', bye);
 server.on('error', e => {
   if (e.code === 'EADDRINUSE') console.error('\n  Port ' + PORT + ' is already in use. Stop the other server, or run with another port, e.g.  PORT=3001 node server.js\n');
   else console.error(e);
   process.exit(1);
 });
-if (!PGM) {
-  const TICK = +process.env.TICK_MS || 60000, nextTick = () => TICK === 60000 ? 60000 - (Date.now() % 60000) + 20 : TICK;
-  setTimeout(function tk() { bcast('tick', Date.now()); setTimeout(tk, nextTick()); }, nextTick());
-  setInterval(() => { bcast('ping', ''); sweepCalls(); }, 15000);
-  setInterval(() => pushPres(), 5000);
-}
-(PGM ? Promise.resolve() : migrate()).then(() => server.listen(PORT, HOST, () => {
+DB.pres = DB.pres || {};
+const TICK = +process.env.TICK_MS || 60000, nextTick = () => TICK === 60000 ? 60000 - (Date.now() % 60000) + 20 : TICK;
+setTimeout(function tk() { bcast('tick', Date.now()); setTimeout(tk, nextTick()); }, nextTick());
+setInterval(() => { bcast('ping', ''); sweepCalls(); }, 15000);
+setInterval(() => pushPres(), 5000);
+server.listen(PORT, HOST, () => {
   console.log('\n  Work Tracker is running →  http://localhost:' + PORT);
-  if (PGM) return console.log('  Data is saved in the Postgres database (DATABASE_URL)\n');
   const first = S().E.length <= 22;
   if (first) console.log('  First login:  admin / admin123   (you will be asked to change it)' + (DEMO ? '\n  Demo users:   manager, program, lead, emp, hr, ceo  (passwords: manager123, program123, lead123, emp123, hr123, ceo123)' : ''));
   console.log('  Data is saved in ' + DB_FILE + '\n');
-}));
-}
+});
