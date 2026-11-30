@@ -3,8 +3,18 @@
   "version": "1.0.0",
   "description": "Work allocation, attendance, leave and chat tracker with HR and CEO dashboards",
   "main": "server.js",
-  "scripts": { "start": "node server.js", "demo": "node server.js --demo", "test": "node tests/api-self-assign.js 3211 && node tests/api-features.js 3212 && node tests/api-tasks.js 3213 && node tests/api-meetings.js 3216 && node tests/api-calls.js 3217 && node tests/api-live.js 3220 && node tests/sounds.js 3219 && node tests/api-presence.js 3223 && node tests/api-photos.js 3225 && node tests/client-presence.js 3224 && node tests/client-chat.js 3222 && node tests/ui-css.js 3221 && node tests/client-pages.js 3218 && node tests/client-meetings.js 3215", "test:ui": "node tests/ui-flow.js 3214" },
-  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node server.js --demo",
+    "test": "node tests/api-self-assign.js 3211 && node tests/api-features.js 3212 && node tests/api-tasks.js 3213 && node tests/api-meetings.js 3216 && node tests/api-calls.js 3217 && node tests/api-live.js 3220 && node tests/sounds.js 3219 && node tests/api-presence.js 3223 && node tests/api-photos.js 3225 && node tests/client-presence.js 3224 && node tests/client-chat.js 3222 && node tests/ui-css.js 3221 && node tests/client-pages.js 3218 && node tests/client-meetings.js 3215",
+    "test:ui": "node tests/ui-flow.js 3214"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "license": "UNLICENSED",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
 }

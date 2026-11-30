@@ -14,7 +14,7 @@ async function login(u, p) {
     sync: async patch => (await fetch(base + '/api/sync', { method: 'POST', headers: H, body: JSON.stringify({ patch }) })).json() };
 }
 (async () => {
-  const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'wtp-')); let srv = await startServer(PORT, { DATA_DIR: DATA });
+  const PG = !!process.env.DATABASE_URL, DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'wtp-')); let srv = await startServer(PORT, { DATA_DIR: DATA });
   try {
     const a = await login('admin', 'admin123'), b = await login('abinesh', 'emp123'), c = await login('pooja', 'emp123'), h = await login('hr', 'hr123');
     console.log('Your own photo');
@@ -50,11 +50,23 @@ async function login(u, p) {
     r = await b.sync({ E: { up: [Object.assign({}, en, { desig: 'X' })], del: [] } }); ok(r.msgs.length && r.state.E.find(e => e.id === nid).desig !== 'X', "an employee can't edit other people");
     console.log('Saved to disk');
     const st0 = await c.state(), pc = st0.E.find(e => e.id === c.id).pv;
-    const disk = JSON.parse(fs.readFileSync(path.join(DATA, 'db.json'), 'utf8')); ok(disk.photos && String(disk.photos[c.id] || '').startsWith('data:image/jpeg;base64,'), 'the photo is written to db.json straight away');
+    if (!PG) { const pf = path.join(DATA, 'blobs', 'photo-' + c.id); ok(fs.existsSync(pf) && fs.readFileSync(pf + '.type', 'utf8') === 'image/jpeg', 'the photo is written to the data folder straight away'); }
+    console.log('Attached files are kept apart from the main data');
+    const HTML = 'data:text/html;base64,' + Buffer.from('<script>alert(1)</script>').toString('base64'), PDF = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4 test').toString('base64');
+    r = await b.sync({ C: { up: [{ id: 'dm-files', t: 'dm', m: [b.id, c.id], by: b.id, msgs: [{ id: 'm1', by: b.id, tx: 'files', at: Date.now(), fl: [{ id: 'f1', n: 'page.html', ty: 'text/html', sz: 25, d: HTML }, { id: 'f2', n: 'doc.pdf', ty: 'application/pdf', sz: 13, d: PDF }] }], rd: {}, lat: Date.now(), at: Date.now() }], del: [] } });
+    const ch = (r.state.C || []).find(x => x.id === 'dm-files'), fl = ch ? ch.msgs[0].fl : [];
+    ok(fl.length === 2 && fl.every(f => !f.d && /^\/api\/file\/[a-f0-9]{40}$/.test(f.u)), 'files are stored separately and the message links to them');
+    ok(!JSON.stringify(r.state).includes('base64'), 'page updates no longer carry file contents');
+    let fr = await fetch(base + fl[0].u, { headers: { cookie: c.ck } }); ok(fr.status === 200 && (await fr.text()).includes('alert(1)'), 'the other person can open the file');
+    ok(fr.headers.get('content-type') === 'application/octet-stream' && /attachment/.test(fr.headers.get('content-disposition')) && /sandbox/.test(fr.headers.get('content-security-policy') || ''), 'web pages are only downloaded, never run inside the site');
+    fr = await fetch(base + fl[1].u, { headers: { cookie: c.ck } }); ok(fr.headers.get('content-type') === 'application/pdf' && /SAMEORIGIN/.test(fr.headers.get('x-frame-options')), 'PDFs can be previewed in the site');
+    ok((await fetch(base + fl[0].u)).status === 401, 'files need sign-in');
+    ok((await fetch(base + '/api/file/' + '0'.repeat(40), { headers: { cookie: c.ck } })).status === 404, 'unknown files are not found');
     await sleep(600); /* normal saves are batched for 250 ms (Ctrl+C always saves first) */ srv.kill(); await sleep(300); srv = await startServer(PORT, { DATA_DIR: DATA });
     const c2 = await login('pooja', 'emp123'), st1 = await c2.state(); ok(st1.E.find(e => e.id === c.id).pv === pc, 'after a server restart the person still has their photo');
     const im2 = await c2.img(c.id, pc); ok(im2.status === 200 && (await im2.arrayBuffer()).byteLength > 100, 'and the picture still loads');
     ok(st1.E.some(e => e.u === 'newhire'), 'people HR added are still there after a restart');
+    const ch2 = st1.C.find(x => x.id === 'dm-files'); ok(ch2 && (await fetch(base + ch2.msgs[0].fl[1].u, { headers: { cookie: c2.ck } })).status === 200, 'attached files are still there after a restart');
   } catch (e) { bad++; console.log('ERROR', e) }
   srv.kill(); console.log('\n' + pass + ' passed, ' + bad + ' failed'); process.exit(bad ? 1 : 0);
 })();
