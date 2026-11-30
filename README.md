@@ -110,3 +110,26 @@ Optional browser test (real UI, needs Playwright): `npm i -D playwright && npx p
 
 ## HR can manage people
 HR can add and edit Program Managers, Team Leads and Employees under *Team Members* (the server now allows what the HR screen offers). Only the Admin can add Managers, HR, CEO or change the Admin.
+
+## Put it on Vercel
+Vercel does not keep files, so on Vercel the data lives in a **Postgres database** instead of `data/db.json`.
+Running on your own computer (`npm start`) is unchanged and needs no database.
+
+1. **Create a Postgres database** (either one works):
+   - *Vercel:* your project → **Storage** → **Create Database** → Postgres (Neon) → connect it to this project. Vercel adds `DATABASE_URL` for you.
+   - *Supabase:* project → **Connect** → *Transaction pooler* connection string (port 6543). Put your database password in it, then in Vercel → **Settings → Environment Variables** add `DATABASE_URL` with that value.
+2. **Redeploy** (Deployments → ⋯ → Redeploy). The app creates its tables (`wt_store`, `wt_blobs`, `wt_seen`) by itself.
+   With an empty database the first login is **admin / admin123**.
+3. **Optional – copy the data from this computer** (people, tasks, chats, photos, files) into the database, once:
+
+       $env:DATABASE_URL="postgres://...your connection string..."
+       npm install
+       node scripts/import-to-postgres.js
+
+   If the site was already used, add `--replace` to overwrite what is in the database. Everyone signs in again afterwards (passwords stay the same).
+
+Notes for Vercel
+- Until `DATABASE_URL` is set, the site answers "The database is not connected yet".
+- There is no always-open live connection on Vercel; pages check for changes every 3 seconds (every second during a call), so messages and calls arrive within a few seconds.
+- Each file upload must stay under about 3 MB (Vercel's 4.5 MB request limit). Use a Drive link for bigger files.
+- Attached files and photos are stored apart from the main data (`/api/file/...`, `/api/photo/...`), so page updates stay small. On your own computer they are kept in `data/blobs`.
